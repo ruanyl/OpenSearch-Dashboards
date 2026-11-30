@@ -156,6 +156,8 @@ export class WorkspaceConflictSavedObjectsClientWrapper {
             })
         : [];
       const objectsConflictWithWorkspace: SavedObject[] = [];
+      // Object exists, but cannot be get
+      const objectsUnavailable: SavedObject[] = [];
       const objectsMapWorkspaces: Record<string, SavedObjectsBaseOptions['workspaces']> = {};
       if (bulkGetDocs.length) {
         /**
@@ -166,11 +168,19 @@ export class WorkspaceConflictSavedObjectsClientWrapper {
         bulkGetResult.saved_objects.forEach((object) => {
           const { id, type } = object;
 
-          /**
-           * If the object can not be found, create object by using options.workspaces
-           */
-          if (object.error && object.error.statusCode === 404) {
-            objectsMapWorkspaces[this.getRawId({ namespace, type, id })] = options.workspaces;
+          if (object.error) {
+            if (object.error.statusCode === 404) {
+              /**
+               * If the object can not be found, create object by using options.workspaces
+               */
+              objectsMapWorkspaces[this.getRawId({ namespace, type, id })] = options.workspaces;
+            } else {
+              /**
+               * For any other errors, it will not create the object because it doesn't know
+               * it the object can be override or not.
+               */
+              objectsUnavailable.push(object);
+            }
           }
 
           /**
@@ -221,6 +231,11 @@ export class WorkspaceConflictSavedObjectsClientWrapper {
             (errorItems) =>
               this.getRawId({ namespace, type: errorItems.type, id: errorItems.id }) ===
               this.getRawId({ namespace, type: item.type, id: item.id as string })
+          ) &&
+          !objectsUnavailable.find(
+            (errorItems) =>
+              this.getRawId({ namespace, type: errorItems.type, id: errorItems.id }) ===
+              this.getRawId({ namespace, type: item.type, id: item.id as string })
           )
       );
 
@@ -257,6 +272,7 @@ export class WorkspaceConflictSavedObjectsClientWrapper {
         ...realBulkCreateResult,
         saved_objects: [
           ...objectsConflictWithWorkspace,
+          ...objectsUnavailable,
           ...disallowedSavedObjects.map((item) => ({
             ...item,
             error: {
